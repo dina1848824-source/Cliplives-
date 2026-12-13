@@ -1,0 +1,373 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Creer le projet Android
+        run: |
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "ClipLive"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.0" apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.cliplive"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.cliplive"
+                  minSdk = 29
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+                  ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+
+              packaging { jniLibs { useLegacyPackaging = true } }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+              implementation("io.github.junkfood02.youtubedl-android:library:0.16.0")
+              implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.16.0")
+          }
+          EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:name=".App"
+                  android:label="ClipLive"
+                  android:extractNativeLibs="true"
+                  android:theme="@style/Theme.ClipLive">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <!-- Permet de partager un lien YouTube directement vers l'app -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/themes.xml <<'EOF'
+          <resources>
+              <style name="Theme.ClipLive" parent="Theme.Material3.DayNight.NoActionBar" />
+          </resources>
+          EOF
+          mkdir -p app/src/main/res/layout
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="16dp">
+
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="ClipLive"
+                  android:textSize="26sp"
+                  android:textStyle="bold" />
+
+              <EditText
+                  android:id="@+id/urlInput"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="16dp"
+                  android:hint="Lien du live YouTube"
+                  android:inputType="textUri" />
+
+              <EditText
+                  android:id="@+id/durationInput"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="Durée de l'extrait (secondes)"
+                  android:inputType="number"
+                  android:text="60" />
+
+              <Button
+                  android:id="@+id/startBtn"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="8dp"
+                  android:text="Enregistrer l'extrait" />
+
+              <Button
+                  android:id="@+id/stopBtn"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:enabled="false"
+                  android:text="Arrêter" />
+
+              <Button
+                  android:id="@+id/updateBtn"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Mettre à jour yt-dlp" />
+
+              <ProgressBar
+                  android:id="@+id/progress"
+                  style="?android:attr/progressBarStyleHorizontal"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:indeterminate="true"
+                  android:visibility="invisible" />
+
+              <ScrollView
+                  android:id="@+id/scroll"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1">
+
+                  <TextView
+                      android:id="@+id/logView"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:textIsSelectable="true"
+                      android:textSize="12sp" />
+              </ScrollView>
+          </LinearLayout>
+          EOF
+          mkdir -p app/src/main/java/com/cliplive
+          cat > app/src/main/java/com/cliplive/App.kt <<'EOF'
+          package com.cliplive
+
+          import android.app.Application
+          import android.util.Log
+          import com.yausername.ffmpeg.FFmpeg
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLException
+
+          class App : Application() {
+              override fun onCreate() {
+                  super.onCreate()
+                  try {
+                      YoutubeDL.getInstance().init(this)
+                      FFmpeg.getInstance().init(this)
+                  } catch (e: YoutubeDLException) {
+                      Log.e("ClipLive", "Échec d'initialisation de yt-dlp", e)
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/cliplive/MainActivity.kt <<'EOF'
+          package com.cliplive
+
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.MediaStore
+          import android.view.View
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.lifecycle.lifecycleScope
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLRequest
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var urlInput: EditText
+              private lateinit var durationInput: EditText
+              private lateinit var startBtn: Button
+              private lateinit var stopBtn: Button
+              private lateinit var updateBtn: Button
+              private lateinit var progress: ProgressBar
+              private lateinit var logView: TextView
+              private lateinit var scroll: ScrollView
+
+              private val processId = "cliplive-record"
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+
+                  urlInput = findViewById(R.id.urlInput)
+                  durationInput = findViewById(R.id.durationInput)
+                  startBtn = findViewById(R.id.startBtn)
+                  stopBtn = findViewById(R.id.stopBtn)
+                  updateBtn = findViewById(R.id.updateBtn)
+                  progress = findViewById(R.id.progress)
+                  logView = findViewById(R.id.logView)
+                  scroll = findViewById(R.id.scroll)
+
+                  // Lien reçu via « Partager » depuis l'app YouTube
+                  if (intent?.action == Intent.ACTION_SEND) {
+                      intent.getStringExtra(Intent.EXTRA_TEXT)?.let { urlInput.setText(it.trim()) }
+                  }
+
+                  startBtn.setOnClickListener { startClip() }
+                  stopBtn.setOnClickListener {
+                      YoutubeDL.getInstance().destroyProcessById(processId)
+                      log("Arrêt demandé…")
+                  }
+                  updateBtn.setOnClickListener { updateYtDlp() }
+              }
+
+              private fun startClip() {
+                  val url = urlInput.text.toString().trim()
+                  val seconds = (durationInput.text.toString().toIntOrNull() ?: 60).coerceIn(1, 3600)
+                  if (url.isEmpty()) {
+                      Toast.makeText(this, "Colle d'abord le lien du live", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  setBusy(true)
+                  log("Enregistrement de $seconds s à partir de maintenant…")
+
+                  lifecycleScope.launch {
+                      try {
+                          val file = withContext(Dispatchers.IO) { record(url, seconds) }
+                          withContext(Dispatchers.IO) { saveToGallery(file) }
+                          log("✅ Terminé : Movies/ClipLive/${file.name}")
+                      } catch (e: Exception) {
+                          log("❌ Erreur : ${e.message}")
+                      } finally {
+                          setBusy(false)
+                      }
+                  }
+              }
+
+              /** Enregistre uniquement `seconds` secondes du live (ffmpeg s'arrête tout seul). */
+              private fun record(url: String, seconds: Int): File {
+                  val dir = File(getExternalFilesDir(null), "clips").apply { mkdirs() }
+                  val name = "clip_${System.currentTimeMillis()}"
+
+                  val request = YoutubeDLRequest(url)
+                  request.addOption("--no-playlist")
+                  request.addOption("-f", "best")
+                  request.addOption("--downloader", "ffmpeg")
+                  request.addOption("--downloader-args", "ffmpeg:-t $seconds")
+                  request.addOption("--remux-video", "mp4")
+                  request.addOption("-o", "${dir.absolutePath}/$name.%(ext)s")
+
+                  YoutubeDL.getInstance().execute(request, processId) { _, _, line ->
+                      runOnUiThread { log(line) }
+                  }
+
+                  return dir.listFiles { f -> f.name.startsWith(name) }?.firstOrNull()
+                      ?: error("Aucun fichier produit (le live est-il bien en cours ?)")
+              }
+
+              /** Copie le fichier dans la galerie (Movies/ClipLive). */
+              private fun saveToGallery(file: File) {
+                  val values = ContentValues().apply {
+                      put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+                      put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                      put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/ClipLive")
+                  }
+                  val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                      ?: error("Impossible d'écrire dans la galerie")
+                  contentResolver.openOutputStream(uri)?.use { out ->
+                      file.inputStream().use { it.copyTo(out) }
+                  }
+                  file.delete()
+              }
+
+              private fun updateYtDlp() {
+                  setBusy(true)
+                  log("Mise à jour de yt-dlp…")
+                  lifecycleScope.launch {
+                      try {
+                          val status = withContext(Dispatchers.IO) {
+                              YoutubeDL.getInstance().updateYoutubeDL(
+                                  this@MainActivity, YoutubeDL.UpdateChannel.STABLE
+                              )
+                          }
+                          log("yt-dlp : $status")
+                      } catch (e: Exception) {
+                          log("❌ Erreur de mise à jour : ${e.message}")
+                      } finally {
+                          setBusy(false)
+                      }
+                  }
+              }
+
+              private fun setBusy(busy: Boolean) {
+                  startBtn.isEnabled = !busy
+                  updateBtn.isEnabled = !busy
+                  stopBtn.isEnabled = busy
+                  progress.visibility = if (busy) View.VISIBLE else View.INVISIBLE
+              }
+
+              private fun log(text: String) {
+                  logView.append(text + "\n")
+                  scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+              }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipLive-APK
+          path: app/build/outputs/apk/debug/*.apk
